@@ -130,7 +130,9 @@ on() {
   nohup ffmpeg -hide_banner -nostdin -nostats -probesize 32 -analyzeduration 0 -fflags nobuffer \
         -f wav -i "$FIFO" -f audiotoolbox -audio_device_index "$idx" - >"$STATE/ffmpeg.log" 2>&1 &
   f=$!
-  nohup scrcpy -d --no-video --no-window --no-playback --require-audio --no-power-on \
+  # --no-control: without it scrcpy keeps its control channel open even with no window,
+  # and copies the phone's clipboard to the Mac's every time it changes.
+  nohup scrcpy -d --no-video --no-window --no-playback --no-control --require-audio --no-power-on \
         --audio-source="$SOURCE" --audio-codec=raw --record-format=wav --record="$FIFO" \
         >"$STATE/scrcpy.log" 2>&1 &
   s=$!

@@ -96,8 +96,9 @@ when one appears, so plugging the phone in is enough.
 phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> your apps
 ```
 
-- scrcpy runs with `--no-video --no-window --no-playback`. It records raw audio into a
-  named pipe and plays nothing itself.
+- scrcpy runs with `--no-video --no-window --no-playback --no-control`. It records raw
+  audio into a named pipe and plays nothing itself. `--no-control` matters: without it
+  scrcpy would also copy the phone's clipboard to the Mac's whenever it changes.
 - ffmpeg plays that pipe into the loopback device, chosen by name. The system default
   input and output are never read or changed, so there is nothing to restore.
 - ffmpeg itself can only be given the device's position in the list of outputs, so `on`
