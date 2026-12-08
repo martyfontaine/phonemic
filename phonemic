@@ -205,9 +205,12 @@ status() {
 
 case "${1:-}" in
   on)        rm -f "$HOLD"; on ;;
-  off)       off "${2:-}"
-             if [ -e "$AGENT" ]; then
-               state_dir; touch "$HOLD"
+  off)       # The hold marker goes down before anything is stopped, so an autostart pass
+             # that runs in the meantime cannot turn the mic straight back on. The subshell
+             # keeps a state-folder problem from getting in the way of stopping the mic.
+             [ -e "$AGENT" ] && ( state_dir ) && touch "$HOLD"
+             off "${2:-}"
+             if [ -e "$HOLD" ]; then
                say "off. Autostart waits until the phone is plugged in again."
              else
                say "off"
