@@ -203,6 +203,25 @@ status() {
   fi
 }
 
+# One phonemic command at a time, so that an 'off' cannot slip past a start that has not
+# recorded itself yet. The command is run again under lockf, which lets go of the lock
+# when that run ends, whatever it left running. Without lockf (older macOS) commands run
+# unlocked, as they did before.
+case "${1:-}" in on|off|watch)
+  if [ -z "${PHONEMIC_LOCKED:-}" ] && command -v lockf >/dev/null && ( state_dir ) 2>/dev/null; then
+    [ "$1" = watch ] && t=0 || t=30
+    PHONEMIC_LOCKED=1 lockf -sk -t "$t" "$STATE/lock" /bin/bash -- "$0" "$@"
+    rc=$?
+    case "$rc:$1" in
+      0:*|1:*)  exit "$rc" ;;   # the command ran
+      75:watch) exit 0 ;;       # busy: the next pass is 10 seconds away
+      75:on)    die "another phonemic command is still running; try again in a moment" ;;
+      *:off)    echo "phonemic: could not wait for the other command; stopping the mic regardless" >&2 ;;
+      *)        exit "$rc" ;;
+    esac
+  fi ;;
+esac
+
 case "${1:-}" in
   on)        rm -f "$HOLD"; on ;;
   off)       # The hold marker goes down before anything is stopped, so an autostart pass

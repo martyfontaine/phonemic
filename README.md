@@ -100,6 +100,10 @@ phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> you
   silence (-91 dB). Otherwise it stops everything again and says why.
 - `off` stops scrcpy and ffmpeg, removes the pipe, and stops the adb server if phonemic
   was the one that started it.
+- `on`, `off` and the autostart check take turns, through a lock held with macOS's
+  `lockf`. An `off` typed while a start is still under way waits for it and then stops
+  it. If the lock cannot be had within 30 seconds, `off` stops the mic regardless and
+  `on` gives up. On a Mac without `lockf` the commands run without the lock.
 
 ## What USB debugging exposes
 
