@@ -29,6 +29,8 @@ HOLD="$STATE/hold"   # present after a manual 'off': autostart waits for the nex
 STOP="$STATE/stop"   # left by 'off': a start that is still under way stops itself
 AGENT="$HOME/Library/LaunchAgents/phonemic.watch.plist"
 PIDS="$STATE/pids"   # "<scrcpy pid> <ffmpeg pid> <1 if we started adb> <device name>"
+# Where versions before 2026-12 kept all of this: the per-user temp folder (see legacy).
+WAS="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; WAS="${WAS%/}/phonemic.$(id -u)"
 # Set only for the run that holds the lock (see the end of this file). Taken out of the
 # environment again so that scrcpy, ffmpeg and adb do not inherit it.
 locked="${PHONEMIC_LOCKED:-}"; unset PHONEMIC_LOCKED
@@ -182,20 +184,25 @@ on() {
   die "$why"
 }
 
-# Until 2026-12 the state lived in the per-user temp folder. Stop a session that such a
-# version started, and carry its hold marker over: after an update there must be no
-# microphone running that 'status' and 'off' no longer know about.
+# Until 2026-12 the state lived in the per-user temp folder. After an update there must be
+# no microphone running that 'status' and 'off' no longer know about, so stop what such a
+# version started: the session in its record, and then any scrcpy or ffmpeg still on its
+# pipe. That second look is for a session whose record is gone, which is what happened
+# when macOS cleaned the temp folder under it.
 legacy() {
-  local old was=""
-  old="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; old="${old%/}/phonemic.$(id -u)"
-  [ -O "$old" ] && [ ! -L "$old" ] || return 0
-  if [ -e "$old/pids" ]; then
-    ( PIDS="$old/pids"; FIFO="$old/audio.fifo"
+  local p was=""
+  ( FIFO="$WAS/audio.fifo"
+    if [ -O "$WAS" ] && [ ! -L "$WAS" ] && [ -e "$WAS/pids" ]; then
+      PIDS="$WAS/pids"
       running && was=1
-      off
-      [ -z "$was" ] || echo "phonemic: stopped the session that an older version had started" >&2 )
-  fi
-  [ -e "$old/hold" ] && ( state_dir ) 2>/dev/null && touch "$HOLD" && rm -f "$old/hold"
+      off                     # also stops the adb server if that session had started it
+    fi
+    PIDS="$STATE/pids.old"    # off works from a record, so each one found gets its own
+    for p in $(pgrep -f "$FIFO"); do
+      ours "$p" scrcpy || ours "$p" ffmpeg || continue
+      state_dir; echo "$p $p 0" >"$PIDS"; off; was=1
+    done
+    [ -z "$was" ] || echo "phonemic: stopped the session that an older version had started" >&2 )
 }
 
 # One pass of the autostart check; launchd runs this every 10 seconds.
@@ -277,11 +284,14 @@ status() {
 # the lock, keeps the markers in the order the commands were given: an 'on' that was
 # waiting its turn must not undo an 'off' that was typed after it.
 if [ -z "$locked" ]; then
-  legacy
+  # A manual 'off' given to a version from before the move (see legacy) still counts.
+  [ -O "$WAS" ] && [ ! -L "$WAS" ] && [ -e "$WAS/hold" ] && ( state_dir ) 2>/dev/null &&
+    touch "$HOLD" && rm -f "$WAS/hold"
   case "${1:-}" in
     off) if ( state_dir ) 2>/dev/null; then touch "$STOP"; [ -e "$AGENT" ] && touch "$HOLD"; fi ;;
     on)  rm -f "$STOP" "$HOLD" ;;
   esac
+  legacy   # last: it can take seconds, and the markers above must not wait for it
 fi
 
 # One phonemic command at a time, so that an 'off' cannot slip past a start that has not

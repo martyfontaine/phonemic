@@ -82,9 +82,11 @@ when one appears, so plugging the phone in is enough.
   not see what you export in a terminal. Run `phonemic autostart on` again after
   changing either.
 - After `phonemic off` the mic stays off until the phone is unplugged and plugged in
-  again, or you run `phonemic on`.
+  again, or you run `phonemic on`. Unplugged means that one of the 10-second checks
+  found no phone. A restart of the Mac may count as that, if the first check after you
+  log in comes before the phone is back on USB (not tested, see below).
 - If a start fails it waits for the next plug-in instead of retrying. The reason is in
-  `watch.log` in the state folder (see "How it works").
+  `watch.log` in the state folder (see "How it works" and, after an update, "Updating").
 - It relies on USB debugging staying on, which leaves that door open (see below).
   `phonemic off --debug-off` still closes it; autostart then waits until you switch
   debugging back on at the phone.
@@ -116,11 +118,12 @@ phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> you
   going live later. `on` waits up to 30 seconds for its turn and then gives up. On a Mac
   without `lockf` the commands run without the lock, with the same stop marker.
 - The record of the running session, the markers, the lock and the logs live in the state
-  folder, `~/Library/Application Support/phonemic`. Only your account can read it and
-  macOS never empties it, so `status` and `off` still find a session after a restart or
-  weeks without one, and a manual `off` still holds autostart back. A process id from
-  that record is trusted only if it belongs to a scrcpy or ffmpeg that was started on
-  phonemic's own pipe.
+  folder, `~/Library/Application Support/phonemic`. Only your account can read it, and
+  macOS does not empty it as it empties temp folders, at every restart and after a few
+  idle days. So `status` and `off` find a session however long it has been running, and
+  the marker that a manual `off` leaves for autostart is not swept away. A process id
+  from that record is trusted only if it belongs to a scrcpy or ffmpeg that was started
+  on phonemic's own pipe.
 
 ## What USB debugging exposes
 
@@ -155,14 +158,19 @@ does is taken for the phone and can feed in sound of its own.
 
 ## Updating
 
-Run `phonemic autostart on` once after an update if you use autostart: the launch agent
-keeps the settings and the log path it was written with.
-
 Versions before 2026-12-08 kept their state in the per-user temp folder, which macOS
-empties. The first command after updating from one of them, or the next autostart check,
-stops a session that such a version started. Autostart then starts it again at once;
-without autostart, run `phonemic on`. An autostart that was held back by a manual `off`
-stays held back.
+empties. After an update from one of them, with the new script in the old one's place,
+nothing needs doing:
+
+- The first command, or the next autostart check, stops a session that such a version
+  started. With autostart on, the next check starts it again; otherwise run
+  `phonemic on`. A session whose record macOS had already cleaned away is stopped too,
+  but an adb server it started keeps running: `adb kill-server` stops that.
+- An autostart that was held back by a manual `off` stays held back.
+- The launch agent goes on writing `watch.log` into the temp folder, where it was told to
+  when it was set up. `phonemic autostart on` moves that log to the state folder. Like
+  every `autostart on`, it takes `PHONEMIC_DEVICE` and `PHONEMIC_SOURCE` from the shell
+  you type it in and ends a hold, so with the phone plugged in the mic starts.
 
 ## Dependencies
 
@@ -210,7 +218,8 @@ Not tested:
   `phonemic off` then `on` resets it.
 - Delay from phone to Mac. It was not measured.
 - `off --debug-off` end to end. Only the permission to change the setting was checked.
-- Autostart across a logout or a restart of the Mac.
+- Autostart across a logout or a restart of the Mac, and with it whether a manual `off`
+  still holds afterwards when the phone stayed plugged in.
 - Other phones, Android versions and Macs. Of loopback devices, only "Camo Microphone"
   and "Microsoft Teams Audio" were tried.
 
