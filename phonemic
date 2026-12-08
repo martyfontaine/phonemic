@@ -41,8 +41,13 @@ state_dir() {
     die "$STATE is not a private folder of yours"
 }
 
-# True if pid $1 is alive and is the program named $2 (guards against a reused pid).
-ours() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && [[ "$(ps -p "$1" -o comm=)" == *"$2"* ]]; }
+# True if pid $1 is alive, is the program named $2, and was started on this session's pipe.
+# The name alone is not enough: a record can outlive its processes, and the same number
+# may by then belong to somebody else's scrcpy or ffmpeg.
+ours() {
+  [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null &&
+    [[ "$(ps -ww -p "$1" -o comm=)" == *"$2"* && "$(ps -ww -p "$1" -o args=)" == *"$FIFO"* ]]
+}
 
 # Mean level in whole dB arriving at DEVICE's input over 2 s. Digital silence reads -91.
 level() {
