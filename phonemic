@@ -127,7 +127,7 @@ on() {
   mkfifo -m 600 "$FIFO" || die "cannot create $FIFO"
   # ponytail: no resampling between the phone's clock and the Mac's, so over hours the
   # delay can creep or tiny gaps appear. Ceiling: long sessions. Fix: off, then on.
-  nohup ffmpeg -hide_banner -nostdin -probesize 32 -analyzeduration 0 -fflags nobuffer \
+  nohup ffmpeg -hide_banner -nostdin -nostats -probesize 32 -analyzeduration 0 -fflags nobuffer \
         -f wav -i "$FIFO" -f audiotoolbox -audio_device_index "$idx" - >"$STATE/ffmpeg.log" 2>&1 &
   f=$!
   nohup scrcpy -d --no-video --no-window --no-playback --require-audio --no-power-on \
