@@ -118,8 +118,10 @@ phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> you
 scrcpy needs USB debugging. While it is on, any program running under your account on a
 computer the phone has authorized can control the phone without a further prompt: see
 the screen, type, read the clipboard, record the microphone and camera, install apps,
-read photos and downloads. A computer the phone has not authorized gets nothing until
-you unlock the phone and accept its key.
+read photos and downloads. While the adb server is running, which it is whenever the mic
+is on, the same goes for programs under every other account on that Mac: the server
+listens on a loopback port that any local account can connect to. A computer the phone
+has not authorized gets nothing until you unlock the phone and accept its key.
 
 To close that door when you are not using the mic:
 
