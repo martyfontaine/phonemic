@@ -67,7 +67,7 @@ load() {
 running() { load && ours "$s" scrcpy && ours "$f" ffmpeg; }
 
 off() {
-  local s f a i
+  local s f a i rc=0
   load
   ours "$s" scrcpy && kill "$s"   # scrcpy first: it tells the phone to release the mic
   ours "$f" ffmpeg && kill "$f"
@@ -82,11 +82,13 @@ off() {
     if adb -d shell settings put global adb_enabled 0 2>/dev/null; then
       say "USB debugging switched off on the phone (turn it back on there before the next 'on')"
     else
-      echo "phonemic: could not reach the phone to switch USB debugging off" >&2
+      echo "phonemic: could not reach the phone: USB debugging is still ON" >&2
+      rc=1
     fi
   fi
   [ "$a" = 1 ] && adb kill-server 2>/dev/null
   rm -f "$FIFO" "$PIDS"
+  return "$rc"
 }
 
 on() {
@@ -224,16 +226,22 @@ esac
 
 case "${1:-}" in
   on)        rm -f "$HOLD"; on ;;
-  off)       # The hold marker goes down before anything is stopped, so an autostart pass
+  off)       # Anything after 'off' other than --debug-off is an error, but it is reported
+             # only after the mic has been stopped: a typo must never leave it on.
+             opts="${*:2}"; opt="$opts"
+             case "$opts" in ""|--debug-off) ;; *) opt="" ;; esac
+             # The hold marker goes down before anything is stopped, so an autostart pass
              # that runs in the meantime cannot turn the mic straight back on. The subshell
              # keeps a state-folder problem from getting in the way of stopping the mic.
              [ -e "$AGENT" ] && ( state_dir ) && touch "$HOLD"
-             off "${2:-}"
+             off "$opt"; rc=$?
              if [ -e "$HOLD" ]; then
                say "off. Autostart waits until the phone is plugged in again."
              else
                say "off"
-             fi ;;
+             fi
+             [ "$opt" = "$opts" ] || die "unknown option \"$opts\": the mic was stopped, but USB debugging was NOT switched off. Usage: phonemic off [--debug-off]"
+             exit "$rc" ;;
   status)    status ;;
   autostart) autostart "${2:-}" ;;
   watch)     watch ;;

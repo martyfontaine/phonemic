@@ -116,7 +116,9 @@ you unlock the phone and accept its key.
 To close that door when you are not using the mic:
 
 - `phonemic off --debug-off` switches USB debugging off from the Mac. It can only be
-  switched back on from the phone itself.
+  switched back on from the phone itself. If the phone cannot be reached, or the option
+  is mistyped, the mic is still stopped and the command ends with an error that says
+  debugging is still on.
 - Or switch it off by hand under Developer options. "Revoke USB debugging
   authorizations" there makes the phone forget every computer.
 
