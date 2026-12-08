@@ -20,12 +20,10 @@ CONFIGURED="${PHONEMIC_DEVICE:-Camo Microphone}"
 DEVICE="$CONFIGURED"
 SOURCE="${PHONEMIC_SOURCE:-mic-voice-recognition}"  # or: mic
 SCRCPY_PIN="5.0.1"                                  # the version this was tested with
-# State lives in macOS's private per-user temp folder, asked for directly so a background
-# run finds the same state. There is no fallback to a shared folder such as /tmp, where
-# another user could plant files or links.
-TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
-[ -n "$TMP" ] && [ -d "$TMP" ] && [ -O "$TMP" ] || die "no private per-user temp folder; phonemic needs macOS"
-STATE="${TMP%/}/phonemic.$(id -u)"
+# State lives in the account's Application Support folder: only this user can get at it,
+# and macOS never empties it. It must not sit in a temp folder: a restart or a few idle
+# days empty those, and with the record of a running session gone, 'off' stops nothing.
+STATE="$HOME/Library/Application Support/phonemic"
 FIFO="$STATE/audio.fifo"
 HOLD="$STATE/hold"   # present after a manual 'off': autostart waits for the next plug-in
 STOP="$STATE/stop"   # left by 'off': a start that is still under way stops itself
@@ -182,6 +180,22 @@ on() {
   die "$why"
 }
 
+# Until 2026-12 the state lived in the per-user temp folder. Stop a session that such a
+# version started, and carry its hold marker over: after an update there must be no
+# microphone running that 'status' and 'off' no longer know about.
+legacy() {
+  local old was=""
+  old="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; old="${old%/}/phonemic.$(id -u)"
+  [ -O "$old" ] && [ ! -L "$old" ] || return 0
+  if [ -e "$old/pids" ]; then
+    ( PIDS="$old/pids"; FIFO="$old/audio.fifo"
+      running && was=1
+      off
+      [ -z "$was" ] || echo "phonemic: stopped the session that an older version had started" >&2 )
+  fi
+  [ -e "$old/hold" ] && ( state_dir ) 2>/dev/null && touch "$HOLD" && rm -f "$old/hold"
+}
+
 # One pass of the autostart check; launchd runs this every 10 seconds.
 watch() {
   local s f a present=0
@@ -209,6 +223,8 @@ autostart() {
       me="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
       state_dir
       mkdir -p "$HOME/Library/LaunchAgents"
+      # ponytail: launchd appends to watch.log and nothing trims it. It gains a line or two
+      # per plug-in, so it takes years to matter. If it ever does: empty it past a size.
       cat >"$AGENT" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -259,6 +275,7 @@ status() {
 # the lock, keeps the markers in the order the commands were given: an 'on' that was
 # waiting its turn must not undo an 'off' that was typed after it.
 if [ -z "$locked" ]; then
+  legacy
   case "${1:-}" in
     off) if ( state_dir ) 2>/dev/null; then touch "$STOP"; [ -e "$AGENT" ] && touch "$HOLD"; fi ;;
     on)  rm -f "$STOP" "$HOLD" ;;

@@ -84,7 +84,7 @@ when one appears, so plugging the phone in is enough.
 - After `phonemic off` the mic stays off until the phone is unplugged and plugged in
   again, or you run `phonemic on`.
 - If a start fails it waits for the next plug-in instead of retrying. The reason is in
-  `watch.log` next to the other logs.
+  `watch.log` in the state folder (see "How it works").
 - It relies on USB debugging staying on, which leaves that door open (see below).
   `phonemic off --debug-off` still closes it; autostart then waits until you switch
   debugging back on at the phone.
@@ -115,6 +115,12 @@ phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> you
   it stops whatever is recorded as running; the marker still keeps a stuck start from
   going live later. `on` waits up to 30 seconds for its turn and then gives up. On a Mac
   without `lockf` the commands run without the lock, with the same stop marker.
+- The record of the running session, the markers, the lock and the logs live in the state
+  folder, `~/Library/Application Support/phonemic`. Only your account can read it and
+  macOS never empties it, so `status` and `off` still find a session after a restart or
+  weeks without one, and a manual `off` still holds autostart back. A process id from
+  that record is trusted only if it belongs to a scrcpy or ffmpeg that was started on
+  phonemic's own pipe.
 
 ## What USB debugging exposes
 
@@ -146,6 +152,17 @@ Loopback is shared by everything on the Mac, though, and neither port checks who
 connects. Any program on the Mac, under any account, can use adb's port to control the
 phone (see above). One that connects to scrcpy's port in the moment before the phone
 does is taken for the phone and can feed in sound of its own.
+
+## Updating
+
+Run `phonemic autostart on` once after an update if you use autostart: the launch agent
+keeps the settings and the log path it was written with.
+
+Versions before 2026-12-08 kept their state in the per-user temp folder, which macOS
+empties. The first command after updating from one of them, or the next autostart check,
+stops a session that such a version started. Autostart then starts it again at once;
+without autostart, run `phonemic on`. An autostart that was held back by a manual `off`
+stays held back.
 
 ## Dependencies
 
@@ -203,7 +220,8 @@ Not tested:
   feeds the same device, so the two mix. Uninstalling Camo removes the device.
 - Android may keep showing its microphone indicator after `off` although the mic has been
   released ([scrcpy issue 5980](https://github.com/Genymobile/scrcpy/issues/5980)).
-- Logs from the last session are kept in `$TMPDIR/phonemic.<uid>/`.
+- Logs from the last session are kept in the state folder. `watch.log`, the autostart
+  log, is never trimmed; it grows by a line or two each time the phone is plugged in.
 
 ## Licence
 
