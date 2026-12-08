@@ -180,3 +180,7 @@ Not tested:
 - Android may keep showing its microphone indicator after `off` although the mic has been
   released ([scrcpy issue 5980](https://github.com/Genymobile/scrcpy/issues/5980)).
 - Logs from the last session are kept in `$TMPDIR/phonemic.<uid>/`.
+
+## Licence
+
+MIT. See `LICENSE`.
