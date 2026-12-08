@@ -28,8 +28,12 @@ TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
 STATE="${TMP%/}/phonemic.$(id -u)"
 FIFO="$STATE/audio.fifo"
 HOLD="$STATE/hold"   # present after a manual 'off': autostart waits for the next plug-in
+STOP="$STATE/stop"   # left by 'off': a start that is still under way stops itself
 AGENT="$HOME/Library/LaunchAgents/phonemic.watch.plist"
 PIDS="$STATE/pids"   # "<scrcpy pid> <ffmpeg pid> <1 if we started adb> <device name>"
+# Set only for the run that holds the lock (see the end of this file). Taken out of the
+# environment again so that scrcpy, ffmpeg and adb do not inherit it.
+locked="${PHONEMIC_LOCKED:-}"; unset PHONEMIC_LOCKED
 
 # Create the state folder; refuse one that is a link or belongs to someone else.
 state_dir() {
@@ -92,7 +96,7 @@ off() {
 }
 
 on() {
-  local t v idx state s f a=0 db i
+  local t v idx state s f a=0 db i rec why=""
   running && die "already on (\"$DEVICE\")"
   [ -e "$PIDS" ] && off             # clear what a dead session left behind
   DEVICE="$CONFIGURED"
@@ -117,9 +121,10 @@ on() {
   # ffmpeg can only be told the device's position in a list, and that list shifts when
   # audio devices come and go. So look the position up again now, as late as possible.
   idx=$(device_index)
-  if [ -z "$idx" ]; then
+  if [ -z "$idx" ] || [ -e "$STOP" ]; then
     [ "$a" = 1 ] && adb kill-server 2>/dev/null
-    die "the audio output \"$DEVICE\" went away during the start"
+    [ -n "$idx" ] || die "the audio output \"$DEVICE\" went away during the start"
+    die "stopped: 'phonemic off' was given while this start was under way"
   fi
 
   state_dir
@@ -136,29 +141,40 @@ on() {
         --audio-source="$SOURCE" --audio-codec=raw --record-format=wav --record="$FIFO" \
         >"$STATE/scrcpy.log" 2>&1 &
   s=$!
-  echo "$s $f $a $DEVICE" >"$PIDS"
+  rec="$s $f $a $DEVICE"
+  echo "$rec" >"$PIDS"
 
   for i in 1 2 3 4 5; do
     # Alive is enough here: for its first moments this pid is still called nohup, and a
     # check by name would call a healthy start dead.
     kill -0 "$s" 2>/dev/null || break
     db=$(level)
+    if [ -e "$STOP" ]; then
+      why="stopped: 'phonemic off' was given while this start was under way"
+      break
+    fi
     # Sound on the right device does not prove it is the phone's (another app may feed it
     # too), so both of our processes must still be running as well.
     if [ -n "$db" ] && [ "$db" -gt -85 ] && running; then
       # If the device has moved in the list since ffmpeg was given its position, the mic
       # may be playing somewhere else: stop rather than guess.
       if [ "$(device_index)" != "$idx" ]; then
-        off
-        die "the list of audio devices changed during the start, so everything was stopped again. Run 'phonemic on' again."
+        why="the list of audio devices changed during the start, so everything was stopped again. Run 'phonemic on' again."
+        break
       fi
       say "on. Phone mic is live on \"$DEVICE\" at $db dB. Pick that device as the microphone."
       return 0
     fi
   done
-  grep -E "ERROR|WARN" "$STATE/scrcpy.log" 2>/dev/null | tail -3 >&2
+  if [ -z "$why" ]; then
+    grep -E "ERROR|WARN" "$STATE/scrcpy.log" 2>/dev/null | tail -3 >&2
+    why="no audio arrived on \"$DEVICE\", so everything was stopped again. If scrcpy shows no error above, check that this terminal may use the microphone (System Settings > Privacy & Security > Microphone)."
+  fi
+  # An 'off' that could not wait its turn may have removed the record without finding
+  # anything to stop, so write it again before stopping what this start launched.
+  echo "$rec" >"$PIDS"
   off
-  die "no audio arrived on \"$DEVICE\", so everything was stopped again. If scrcpy shows no error above, check that this terminal may use the microphone (System Settings > Privacy & Security > Microphone)."
+  die "$why"
 }
 
 # One pass of the autostart check; launchd runs this every 10 seconds.
@@ -173,6 +189,7 @@ watch() {
   [ -e "$PIDS" ] && off             # the session died (unplugged): clean up
   [ "$present" = 1 ] && [ ! -e "$HOLD" ] || return 0
   # A failed start waits for the next plug-in instead of retrying every 10 seconds.
+  rm -f "$STOP"
   ( on ) || { state_dir; touch "$HOLD"; }
 }
 
@@ -231,21 +248,34 @@ status() {
   fi
 }
 
+# 'off' leaves its markers the moment it is typed, before it waits its turn: a start that
+# is under way stops itself when it sees STOP, and autostart keeps away while HOLD is
+# there. A later 'on' takes the stop marker away again.
+if [ -z "$locked" ]; then
+  case "${1:-}" in
+    off) if ( state_dir ) 2>/dev/null; then touch "$STOP"; [ -e "$AGENT" ] && touch "$HOLD"; fi ;;
+    on)  rm -f "$STOP" ;;
+  esac
+fi
+
 # One phonemic command at a time, so that an 'off' cannot slip past a start that has not
 # recorded itself yet. The command is run again under lockf, which lets go of the lock
 # when that run ends, whatever it left running. Without lockf (older macOS) commands run
 # unlocked, as they did before.
 case "${1:-}" in on|off|watch)
-  if [ -z "${PHONEMIC_LOCKED:-}" ] && command -v lockf >/dev/null && ( state_dir ) 2>/dev/null; then
-    [ "$1" = watch ] && t=0 || t=30
+  if [ -z "$locked" ] && command -v lockf >/dev/null && ( state_dir ) 2>/dev/null; then
+    case "$1" in watch) t=0 ;; off) t=10 ;; *) t=30 ;; esac
     PHONEMIC_LOCKED=1 lockf -sk -t "$t" "$STATE/lock" /bin/bash -- "$0" "$@"
     rc=$?
     case "$rc:$1" in
       0:*|1:*)  exit "$rc" ;;   # the command ran
       75:watch) exit 0 ;;       # busy: the next pass is 10 seconds away
       75:on)    die "another phonemic command is still running; try again in a moment" ;;
-      *:off)    echo "phonemic: could not wait for the other command; stopping the mic regardless" >&2 ;;
-      *)        exit "$rc" ;;
+      *:off)    # No turn to be had. Stop what is recorded as running; the stop marker,
+                # put down again in case a newer start removed it, deals with the rest.
+                touch "$STOP"
+                echo "phonemic: could not wait for the other command; stopping the mic regardless" >&2 ;;
+      *)        die "could not run under the lock at $STATE/lock (lockf exit $rc)" ;;
     esac
   fi ;;
 esac
@@ -256,10 +286,6 @@ case "${1:-}" in
              # only after the mic has been stopped: a typo must never leave it on.
              opts="${*:2}"; opt="$opts"
              case "$opts" in ""|--debug-off) ;; *) opt="" ;; esac
-             # The hold marker goes down before anything is stopped, so an autostart pass
-             # that runs in the meantime cannot turn the mic straight back on. The subshell
-             # keeps a state-folder problem from getting in the way of stopping the mic.
-             [ -e "$AGENT" ] && ( state_dir ) && touch "$HOLD"
              off "$opt"; rc=$?
              if [ -e "$HOLD" ]; then
                say "off. Autostart waits until the phone is plugged in again."
