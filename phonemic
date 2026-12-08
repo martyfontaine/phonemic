@@ -12,20 +12,30 @@
 set -u
 PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
+say() { echo "phonemic: $*"; }
+die() { echo "phonemic: $*" >&2; exit 1; }
+
 # A loopback audio device that macOS allows as a default input (see README).
 CONFIGURED="${PHONEMIC_DEVICE:-Camo Microphone}"
 DEVICE="$CONFIGURED"
 SOURCE="${PHONEMIC_SOURCE:-mic-voice-recognition}"  # or: mic
 SCRCPY_PIN="5.0.1"                                  # the version this was tested with
-# The per-user temp folder, asked for directly so a background run finds the same state.
-STATE="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo "${TMPDIR:-/tmp}/")phonemic.$(id -u)"
+# State lives in macOS's private per-user temp folder, asked for directly so a background
+# run finds the same state. There is no fallback to a shared folder such as /tmp, where
+# another user could plant files or links.
+TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
+[ -n "$TMP" ] && [ -d "$TMP" ] && [ -O "$TMP" ] || die "no private per-user temp folder; phonemic needs macOS"
+STATE="${TMP%/}/phonemic.$(id -u)"
 FIFO="$STATE/audio.fifo"
 HOLD="$STATE/hold"   # present after a manual 'off': autostart waits for the next plug-in
 AGENT="$HOME/Library/LaunchAgents/phonemic.watch.plist"
 PIDS="$STATE/pids"   # "<scrcpy pid> <ffmpeg pid> <1 if we started adb> <device name>"
 
-say() { echo "phonemic: $*"; }
-die() { echo "phonemic: $*" >&2; exit 1; }
+# Create the state folder; refuse one that is a link or belongs to someone else.
+state_dir() {
+  mkdir -p -m 700 "$STATE" && [ ! -L "$STATE" ] && [ -O "$STATE" ] ||
+    die "$STATE is not a private folder of yours"
+}
 
 # True if pid $1 is alive and is the program named $2 (guards against a reused pid).
 ours() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && [[ "$(ps -p "$1" -o comm=)" == *"$2"* ]]; }
@@ -103,7 +113,7 @@ on() {
     die "no authorized phone on USB ($state). On the phone: Developer options > USB debugging, then allow this computer."
   fi
 
-  mkdir -p -m 700 "$STATE"
+  state_dir
   rm -f "$FIFO"
   mkfifo -m 600 "$FIFO" || die "cannot create $FIFO"
   # ponytail: no resampling between the phone's clock and the Mac's, so over hours the
@@ -142,7 +152,7 @@ watch() {
   [ -e "$PIDS" ] && off             # the session died (unplugged): clean up
   [ "$present" = 1 ] && [ ! -e "$HOLD" ] || return 0
   # A failed start waits for the next plug-in instead of retrying every 10 seconds.
-  ( on ) || { mkdir -p -m 700 "$STATE"; touch "$HOLD"; }
+  ( on ) || { state_dir; touch "$HOLD"; }
 }
 
 autostart() {
@@ -151,7 +161,7 @@ autostart() {
   case "${1:-}" in
     on)
       me="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-      mkdir -p -m 700 "$STATE"
+      state_dir
       mkdir -p "$HOME/Library/LaunchAgents"
       cat >"$AGENT" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -197,7 +207,7 @@ case "${1:-}" in
   on)        rm -f "$HOLD"; on ;;
   off)       off "${2:-}"
              if [ -e "$AGENT" ]; then
-               mkdir -p -m 700 "$STATE"; touch "$HOLD"
+               state_dir; touch "$HOLD"
                say "off. Autostart waits until the phone is plugged in again."
              else
                say "off"
