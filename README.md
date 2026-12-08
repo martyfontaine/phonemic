@@ -140,6 +140,11 @@ network. On the Mac only loopback is used. adb listens on 127.0.0.1:5037 while t
 is on, and scrcpy on 127.0.0.1:27183 while it connects. Nothing is reachable from
 another machine.
 
+Loopback is shared by everything on the Mac, though, and neither port checks who
+connects. Any program on the Mac, under any account, can use adb's port to control the
+phone (see above). One that connects to scrcpy's port in the moment before the phone
+does is taken for the phone and can feed in sound of its own.
+
 ## Dependencies
 
 Tested with exactly these. A flag marks American origin.
