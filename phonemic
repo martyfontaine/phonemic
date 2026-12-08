@@ -1,0 +1,209 @@
+#!/bin/bash
+# phonemic: use an Android phone's microphone as an audio input on a Mac. No video.
+#
+#   phonemic on                  start the stream and check that real audio arrives
+#   phonemic off [--debug-off]   stop everything; --debug-off also switches USB debugging off on the phone
+#   phonemic status              say whether it is on, with the current level
+#   phonemic autostart on|off    turn the mic on by itself whenever the phone is plugged in
+#
+# How: scrcpy captures the phone mic over USB and writes raw audio into a named pipe;
+# ffmpeg plays that pipe into one loopback audio device. Apps pick that device as their
+# microphone. The system default input and output are never changed.
+set -u
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# A loopback audio device that macOS allows as a default input (see README).
+CONFIGURED="${PHONEMIC_DEVICE:-Camo Microphone}"
+DEVICE="$CONFIGURED"
+SOURCE="${PHONEMIC_SOURCE:-mic-voice-recognition}"  # or: mic
+SCRCPY_PIN="5.0.1"                                  # the version this was tested with
+# The per-user temp folder, asked for directly so a background run finds the same state.
+STATE="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo "${TMPDIR:-/tmp}/")phonemic.$(id -u)"
+FIFO="$STATE/audio.fifo"
+HOLD="$STATE/hold"   # present after a manual 'off': autostart waits for the next plug-in
+AGENT="$HOME/Library/LaunchAgents/phonemic.watch.plist"
+PIDS="$STATE/pids"   # "<scrcpy pid> <ffmpeg pid> <1 if we started adb> <device name>"
+
+say() { echo "phonemic: $*"; }
+die() { echo "phonemic: $*" >&2; exit 1; }
+
+# True if pid $1 is alive and is the program named $2 (guards against a reused pid).
+ours() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && [[ "$(ps -p "$1" -o comm=)" == *"$2"* ]]; }
+
+# Mean level in whole dB arriving at DEVICE's input over 2 s. Digital silence reads -91.
+level() {
+  ffmpeg -hide_banner -nostdin -f avfoundation -i ":$DEVICE" -t 2 -af volumedetect -f null - 2>&1 |
+    sed -nE 's/.*mean_volume: (-?[0-9]+).*/\1/p'
+}
+
+# Output index of DEVICE as ffmpeg numbers it. The impossible index makes ffmpeg print
+# the device list and then stop before it opens any device.
+device_index() {
+  ffmpeg -hide_banner -nostdin -f lavfi -i anullsrc -t 0.1 -f audiotoolbox \
+         -list_devices true -audio_device_index 99999 - 2>&1 |
+    sed -nE 's/^\[AudioToolbox[^]]*\] \[([0-9]+)\] +(.*), [^,]+$/\1 \2/p' |
+    while read -r i name; do [ "$name" = "$DEVICE" ] && echo "$i"; done | head -1
+}
+
+# Read the session's state into s, f, a, and point DEVICE at the device it is using.
+load() {
+  local d=""
+  s=""; f=""; a=0
+  read -r s f a d 2>/dev/null <"$PIDS" || return 1
+  [ -n "$d" ] && DEVICE="$d"
+  return 0
+}
+
+running() { load && ours "$s" scrcpy && ours "$f" ffmpeg; }
+
+off() {
+  local s f a i
+  load
+  ours "$s" scrcpy && kill "$s"   # scrcpy first: it tells the phone to release the mic
+  ours "$f" ffmpeg && kill "$f"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    ours "$s" scrcpy || ours "$f" ffmpeg || break
+    sleep 0.2
+  done
+  ours "$s" scrcpy && kill -9 "$s"
+  ours "$f" ffmpeg && kill -9 "$f"
+  if [ "${1:-}" = "--debug-off" ]; then
+    pgrep -x adb >/dev/null || a=1   # adb is about to start; stop it again below
+    if adb -d shell settings put global adb_enabled 0 2>/dev/null; then
+      say "USB debugging switched off on the phone (turn it back on there before the next 'on')"
+    else
+      echo "phonemic: could not reach the phone to switch USB debugging off" >&2
+    fi
+  fi
+  [ "$a" = 1 ] && adb kill-server 2>/dev/null
+  rm -f "$FIFO" "$PIDS"
+}
+
+on() {
+  local t v idx state s f a=0 db i
+  running && die "already on (\"$DEVICE\")"
+  [ -e "$PIDS" ] && off             # clear what a dead session left behind
+  DEVICE="$CONFIGURED"
+  a=0
+  for t in scrcpy adb ffmpeg; do command -v "$t" >/dev/null || die "$t not found (see README)"; done
+  v=$(scrcpy --version 2>/dev/null | awk 'NR==1 {print $2}')
+  [ "$v" = "$SCRCPY_PIN" ] || echo "phonemic: warning: scrcpy $v found; tested with $SCRCPY_PIN" >&2
+  idx=$(device_index)
+  [ -n "$idx" ] || die "no audio output named \"$DEVICE\" (set PHONEMIC_DEVICE)"
+
+  pgrep -x adb >/dev/null || a=1
+  adb start-server 2>/dev/null
+  for i in 1 2 3 4 5; do            # a phone that was just plugged in takes a moment
+    state=$(adb -d get-state 2>&1)
+    [ "$state" = device ] && break
+    sleep 1
+  done
+  if [ "$state" != device ]; then
+    [ "$a" = 1 ] && adb kill-server 2>/dev/null
+    die "no authorized phone on USB ($state). On the phone: Developer options > USB debugging, then allow this computer."
+  fi
+
+  mkdir -p -m 700 "$STATE"
+  rm -f "$FIFO"
+  mkfifo -m 600 "$FIFO" || die "cannot create $FIFO"
+  # ponytail: no resampling between the phone's clock and the Mac's, so over hours the
+  # delay can creep or tiny gaps appear. Ceiling: long sessions. Fix: off, then on.
+  nohup ffmpeg -hide_banner -nostdin -probesize 32 -analyzeduration 0 -fflags nobuffer \
+        -f wav -i "$FIFO" -f audiotoolbox -audio_device_index "$idx" - >"$STATE/ffmpeg.log" 2>&1 &
+  f=$!
+  nohup scrcpy -d --no-video --no-window --no-playback --require-audio --no-power-on \
+        --audio-source="$SOURCE" --audio-codec=raw --record-format=wav --record="$FIFO" \
+        >"$STATE/scrcpy.log" 2>&1 &
+  s=$!
+  echo "$s $f $a $DEVICE" >"$PIDS"
+
+  for i in 1 2 3 4 5; do
+    ours "$s" scrcpy || break
+    db=$(level)
+    if [ -n "$db" ] && [ "$db" -gt -85 ]; then
+      say "on. Phone mic is live on \"$DEVICE\" at $db dB. Pick that device as the microphone."
+      return 0
+    fi
+  done
+  grep -E "ERROR|WARN" "$STATE/scrcpy.log" 2>/dev/null | tail -3 >&2
+  off
+  die "no audio arrived on \"$DEVICE\", so everything was stopped again. If scrcpy shows no error above, check that this terminal may use the microphone (System Settings > Privacy & Security > Microphone)."
+}
+
+# One pass of the autostart check; launchd runs this every 10 seconds.
+watch() {
+  local s f a present=0
+  # ponytail: any USB interface with subclass 0x42 counts as "a phone with USB debugging
+  # on" (fastboot shares it). Polls every 10 s; an IOKit-matching launchd event would be
+  # instant but needs a compiled helper.
+  ioreg -r -c IOUSBHostInterface -l 2>/dev/null | grep -q '"bInterfaceSubClass" = 66' && present=1
+  [ "$present" = 0 ] && rm -f "$HOLD"
+  running && return 0
+  [ -e "$PIDS" ] && off             # the session died (unplugged): clean up
+  [ "$present" = 1 ] && [ ! -e "$HOLD" ] || return 0
+  # A failed start waits for the next plug-in instead of retrying every 10 seconds.
+  ( on ) || { mkdir -p -m 700 "$STATE"; touch "$HOLD"; }
+}
+
+autostart() {
+  local me uid
+  uid=$(id -u)
+  case "${1:-}" in
+    on)
+      me="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+      mkdir -p -m 700 "$STATE"
+      mkdir -p "$HOME/Library/LaunchAgents"
+      cat >"$AGENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>phonemic.watch</string>
+  <key>ProgramArguments</key><array><string>$me</string><string>watch</string></array>
+  <key>StartInterval</key><integer>10</integer>
+  <key>RunAtLoad</key><true/>
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key><string>$STATE/watch.log</string>
+  <key>StandardErrorPath</key><string>$STATE/watch.log</string>
+</dict></plist>
+EOF
+      launchctl bootout "gui/$uid/phonemic.watch" 2>/dev/null
+      launchctl bootstrap "gui/$uid" "$AGENT" || die "could not load $AGENT"
+      rm -f "$HOLD"
+      say "autostart on. The mic starts by itself when a phone with USB debugging is plugged in." ;;
+    off)
+      launchctl bootout "gui/$uid/phonemic.watch" 2>/dev/null
+      rm -f "$AGENT" "$HOLD"
+      say "autostart off" ;;
+    *) die "usage: phonemic autostart on | off" ;;
+  esac
+}
+
+status() {
+  local s f a db
+  [ -e "$AGENT" ] && say "autostart is on"
+  if running; then
+    db=$(level)
+    say "on. \"$DEVICE\" reads ${db:-?} dB (silence is -91)."
+  elif [ -e "$PIDS" ]; then
+    say "stopped unexpectedly (phone unplugged?). Run 'phonemic off' to clean up."
+    return 1
+  else
+    say "off"
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  on)        rm -f "$HOLD"; on ;;
+  off)       off "${2:-}"
+             if [ -e "$AGENT" ]; then
+               mkdir -p -m 700 "$STATE"; touch "$HOLD"
+               say "off. Autostart waits until the phone is plugged in again."
+             else
+               say "off"
+             fi ;;
+  status)    status ;;
+  autostart) autostart "${2:-}" ;;
+  watch)     watch ;;
+  *)         die "usage: phonemic on | off [--debug-off] | status | autostart on|off" ;;
+esac

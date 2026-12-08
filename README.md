@@ -1,0 +1,182 @@
+# phonemic
+
+Use an Android phone's microphone as an audio input on a Mac.
+
+Audio only. No video is captured, no window opens, and no app is installed on the phone.
+Everything stays on the USB cable between the phone and the Mac: no cloud, no account,
+no telemetry.
+
+```
+phonemic on                  start the stream and check that real audio arrives
+phonemic status              on or off, with the current level
+phonemic off                 stop everything it started
+phonemic off --debug-off     also switch USB debugging off on the phone
+phonemic autostart on|off    turn the mic on by itself whenever the phone is plugged in
+```
+
+## What you need
+
+- A Mac and an Android 12 or newer phone, joined by a USB data cable.
+- [scrcpy](https://github.com/Genymobile/scrcpy), adb and ffmpeg:
+
+  ```
+  brew install scrcpy ffmpeg
+  brew install --cask android-platform-tools
+  ```
+
+- One loopback audio device: a virtual device that hands whatever is played into it
+  back out as an input. phonemic uses "Camo Microphone" by default, the device the Camo
+  webcam app installs; the Camo app itself does not need to be open. BlackHole 2ch
+  and VB-Cable are dedicated alternatives. To use a different one:
+
+  ```
+  export PHONEMIC_DEVICE="BlackHole 2ch"
+  ```
+
+  The device must be one macOS allows as a default input. macOS only lists those in its
+  own pickers (Sound settings, Dictation). "Microsoft Teams Audio" loops audio back
+  correctly but is not allowed as a default input, so macOS never lists it; only apps
+  that show every audio device can select it.
+
+## Phone setup, once
+
+1. Settings > About phone > Software information > tap "Build number" seven times.
+2. Settings > Developer options > USB debugging: on.
+3. Plug the phone into the Mac, unlock it, and allow the computer when asked.
+
+On Samsung phones USB debugging may be greyed out while Auto Blocker is on
+(Settings > Security and privacy > Auto Blocker).
+
+## Use
+
+Put `phonemic` somewhere on your `PATH`, then:
+
+```
+phonemic on
+```
+
+In the app that needs a microphone, choose the loopback device ("Camo Microphone" unless
+you changed it). For macOS Dictation that is System Settings > Keyboard > Dictation >
+Microphone source.
+
+The phone can be locked, screen off and face down. `on` does not wake it.
+
+The first `on` may make macOS ask whether your terminal may use the microphone. Say yes:
+`on` listens to the loopback device for two seconds to prove that sound is arriving.
+
+`PHONEMIC_SOURCE=mic phonemic on` uses the phone's general microphone tuning instead of
+the default, which is tuned for speech recognition.
+
+## Start by itself
+
+```
+phonemic autostart on
+```
+
+installs a per-user launchd agent (`~/Library/LaunchAgents/phonemic.watch.plist`). Every
+10 seconds it looks for a USB device offering Android debugging and runs `phonemic on`
+when one appears, so plugging the phone in is enough.
+
+- After `phonemic off` the mic stays off until the phone is unplugged and plugged in
+  again, or you run `phonemic on`.
+- If a start fails it waits for the next plug-in instead of retrying. The reason is in
+  `watch.log` next to the other logs.
+- It relies on USB debugging staying on, which leaves that door open (see below).
+  `phonemic off --debug-off` still closes it; autostart then waits until you switch
+  debugging back on at the phone.
+- `phonemic autostart off` removes the agent.
+
+## How it works
+
+```
+phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> your apps
+```
+
+- scrcpy runs with `--no-video --no-window --no-playback`. It records raw audio into a
+  named pipe and plays nothing itself.
+- ffmpeg plays that pipe into the loopback device, chosen by name. The system default
+  input and output are never read or changed, so there is nothing to restore.
+- `on` succeeds only if the level at the loopback device's input is above digital
+  silence (-91 dB). Otherwise it stops everything again and says why.
+- `off` stops scrcpy and ffmpeg, removes the pipe, and stops the adb server if phonemic
+  was the one that started it.
+
+## What USB debugging exposes
+
+scrcpy needs USB debugging. While it is on, any program running under your account on a
+computer the phone has authorized can control the phone without a further prompt: see
+the screen, type, read the clipboard, record the microphone and camera, install apps,
+read photos and downloads. A computer the phone has not authorized gets nothing until
+you unlock the phone and accept its key.
+
+To close that door when you are not using the mic:
+
+- `phonemic off --debug-off` switches USB debugging off from the Mac. It can only be
+  switched back on from the phone itself.
+- Or switch it off by hand under Developer options. "Revoke USB debugging
+  authorizations" there makes the phone forget every computer.
+
+## Network
+
+There is no Wi-Fi mode: it would make the phone listen for debug connections on your
+network. On the Mac only loopback is used. adb listens on 127.0.0.1:5037 while the mic
+is on, and scrcpy on 127.0.0.1:27183 while it connects. Nothing is reachable from
+another machine.
+
+## Dependencies
+
+Tested with exactly these. A flag marks American origin.
+
+| Package | Version | Origin | Check |
+|---|---|---|---|
+| scrcpy | 5.0.1 | Genymobile, France | Homebrew bottle `arm64_tahoe` sha256 `2be4dcfa74bed0423ad50e09f0ce1d355a353e0d5797272b7392550729af6246` |
+| scrcpy-server (ships inside scrcpy) | 5.0.1 | Genymobile, France | sha256 `764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536` |
+| adb (android-platform-tools) | 37.0.0 | Google, USA ⚑ | |
+| ffmpeg | 9.0.2 | international volunteer project | |
+| SDL3, libusb (used by scrcpy) | 3.4.18, 1.0.30 | SDL: US-led ⚑; libusb: international | |
+| Loopback device | Camo audio driver 2.5.0 | Reincubate, UK | |
+
+To check what you have:
+
+```
+scrcpy --version
+shasum -a 256 "$(brew --prefix scrcpy)/share/scrcpy/scrcpy-server"
+```
+
+`brew pin scrcpy` keeps Homebrew from moving scrcpy to a version this was not tested
+with. phonemic warns when the installed version differs.
+
+## Tested, and not
+
+Tested on one Apple-silicon Mac (macOS 26) with one Android 17 phone:
+
+- `on`, `off`, `status`, and `on` when already on.
+- The mic keeps streaming with the phone locked, face down, and both, for five minutes.
+- A session started while the phone was already locked; the screen stayed off.
+- `off` leaves no process, pipe or listening socket behind, and the phone reports the
+  microphone released.
+- Failures: unknown audio device, scrcpy refusing to start, the stream dying mid-session.
+- The Mac's default input and output were the same before and after.
+- "Camo Microphone" as the loopback device with the Camo app closed.
+- macOS Dictation taking speech from the phone through that device.
+- Autostart: started by launchd, turned the mic back on after the phone was unplugged
+  and plugged in again, and left it off after a manual `off`.
+
+Not tested:
+
+- Sessions longer than a few minutes. Nothing corrects for drift between the phone's
+  clock and the Mac's, so over hours the delay may grow or small gaps may appear.
+  `phonemic off` then `on` resets it.
+- Delay from phone to Mac. It was not measured.
+- `off --debug-off` end to end. Only the permission to change the setting was checked.
+- Autostart across a logout or a restart of the Mac.
+- Other phones, Android versions and Macs. Of loopback devices, only "Camo Microphone"
+  and "Microsoft Teams Audio" were tried.
+
+## Known limits
+
+- With "Camo Microphone" as the loopback device, the Camo app streaming at the same time
+  feeds the same device, so the two mix. Uninstalling Camo removes the device.
+- Android may keep showing its microphone indicator after `off` although the mic has been
+  released ([scrcpy issue 5980](https://github.com/Genymobile/scrcpy/issues/5980)).
+- Logs from the last session are kept in `$TMPDIR/phonemic.<uid>/`.
