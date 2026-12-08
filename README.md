@@ -100,6 +100,10 @@ phone mic -> scrcpy (over USB) -> named pipe -> ffmpeg -> loopback device -> you
   named pipe and plays nothing itself.
 - ffmpeg plays that pipe into the loopback device, chosen by name. The system default
   input and output are never read or changed, so there is nothing to restore.
+- ffmpeg itself can only be given the device's position in the list of outputs, so `on`
+  looks that position up just before it starts ffmpeg and checks it again before it
+  reports success. If audio devices were added or removed in between, it stops everything
+  and asks you to run `on` again.
 - `on` succeeds only if the level at the loopback device's input is above digital
   silence (-91 dB). Otherwise it stops everything again and says why.
 - `off` stops scrcpy and ffmpeg, removes the pipe, and stops the adb server if phonemic

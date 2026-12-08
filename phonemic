@@ -114,6 +114,13 @@ on() {
     [ "$a" = 1 ] && adb kill-server 2>/dev/null
     die "no authorized phone on USB ($state). On the phone: Developer options > USB debugging, then allow this computer."
   fi
+  # ffmpeg can only be told the device's position in a list, and that list shifts when
+  # audio devices come and go. So look the position up again now, as late as possible.
+  idx=$(device_index)
+  if [ -z "$idx" ]; then
+    [ "$a" = 1 ] && adb kill-server 2>/dev/null
+    die "the audio output \"$DEVICE\" went away during the start"
+  fi
 
   state_dir
   rm -f "$FIFO"
@@ -135,6 +142,13 @@ on() {
     kill -0 "$s" 2>/dev/null || break
     db=$(level)
     if [ -n "$db" ] && [ "$db" -gt -85 ]; then
+      # Sound on the right device does not prove it is the phone's (another app may feed
+      # it too). If the device has moved in the list since ffmpeg was given its position,
+      # the mic may be playing somewhere else: stop rather than guess.
+      if [ "$(device_index)" != "$idx" ]; then
+        off
+        die "the list of audio devices changed during the start, so everything was stopped again. Run 'phonemic on' again."
+      fi
       say "on. Phone mic is live on \"$DEVICE\" at $db dB. Pick that device as the microphone."
       return 0
     fi
