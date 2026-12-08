@@ -189,7 +189,7 @@ autostart() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>phonemic.watch</string>
-  <key>ProgramArguments</key><array><string>$me</string><string>watch</string></array>
+  <key>ProgramArguments</key><array><string>$(xml "$me")</string><string>watch</string></array>
   <key>EnvironmentVariables</key><dict>
     <key>PHONEMIC_DEVICE</key><string>$(xml "$CONFIGURED")</string>
     <key>PHONEMIC_SOURCE</key><string>$(xml "$SOURCE")</string>
@@ -197,8 +197,8 @@ autostart() {
   <key>StartInterval</key><integer>10</integer>
   <key>RunAtLoad</key><true/>
   <key>AbandonProcessGroup</key><true/>
-  <key>StandardOutPath</key><string>$STATE/watch.log</string>
-  <key>StandardErrorPath</key><string>$STATE/watch.log</string>
+  <key>StandardOutPath</key><string>$(xml "$STATE/watch.log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$STATE/watch.log")</string>
 </dict></plist>
 EOF
       launchctl bootout "gui/$uid/phonemic.watch" 2>/dev/null
