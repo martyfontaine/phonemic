@@ -143,10 +143,11 @@ on() {
     # check by name would call a healthy start dead.
     kill -0 "$s" 2>/dev/null || break
     db=$(level)
-    if [ -n "$db" ] && [ "$db" -gt -85 ]; then
-      # Sound on the right device does not prove it is the phone's (another app may feed
-      # it too). If the device has moved in the list since ffmpeg was given its position,
-      # the mic may be playing somewhere else: stop rather than guess.
+    # Sound on the right device does not prove it is the phone's (another app may feed it
+    # too), so both of our processes must still be running as well.
+    if [ -n "$db" ] && [ "$db" -gt -85 ] && running; then
+      # If the device has moved in the list since ffmpeg was given its position, the mic
+      # may be playing somewhere else: stop rather than guess.
       if [ "$(device_index)" != "$idx" ]; then
         off
         die "the list of audio devices changed during the start, so everything was stopped again. Run 'phonemic on' again."
