@@ -159,6 +159,9 @@ watch() {
   ( on ) || { state_dir; touch "$HOLD"; }
 }
 
+# $1 made safe to paste into a plist <string>.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
 autostart() {
   local me uid
   uid=$(id -u)
@@ -173,6 +176,10 @@ autostart() {
 <plist version="1.0"><dict>
   <key>Label</key><string>phonemic.watch</string>
   <key>ProgramArguments</key><array><string>$me</string><string>watch</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>PHONEMIC_DEVICE</key><string>$(xml "$CONFIGURED")</string>
+    <key>PHONEMIC_SOURCE</key><string>$(xml "$SOURCE")</string>
+  </dict>
   <key>StartInterval</key><integer>10</integer>
   <key>RunAtLoad</key><true/>
   <key>AbandonProcessGroup</key><true/>
@@ -183,7 +190,7 @@ EOF
       launchctl bootout "gui/$uid/phonemic.watch" 2>/dev/null
       launchctl bootstrap "gui/$uid" "$AGENT" || die "could not load $AGENT"
       rm -f "$HOLD"
-      say "autostart on. The mic starts by itself when a phone with USB debugging is plugged in." ;;
+      say "autostart on. The mic starts by itself on \"$CONFIGURED\" when a phone with USB debugging is plugged in." ;;
     off)
       launchctl bootout "gui/$uid/phonemic.watch" 2>/dev/null
       rm -f "$AGENT" "$HOLD"

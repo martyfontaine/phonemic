@@ -77,6 +77,10 @@ installs a per-user launchd agent (`~/Library/LaunchAgents/phonemic.watch.plist`
 10 seconds it looks for a USB device offering Android debugging and runs `phonemic on`
 when one appears, so plugging the phone in is enough.
 
+- It uses the loopback device and audio source that were set when you ran
+  `phonemic autostart on` (`PHONEMIC_DEVICE`, `PHONEMIC_SOURCE`); a launchd agent does
+  not see what you export in a terminal. Run `phonemic autostart on` again after
+  changing either.
 - After `phonemic off` the mic stays off until the phone is unplugged and plugged in
   again, or you run `phonemic on`.
 - If a start fails it waits for the next plug-in instead of retrying. The reason is in
