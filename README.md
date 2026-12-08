@@ -172,6 +172,19 @@ nothing needs doing:
   every `autostart on`, it takes `PHONEMIC_DEVICE` and `PHONEMIC_SOURCE` from the shell
   you type it in and ends a hold, so with the phone plugged in the mic starts.
 
+## Tests
+
+```
+./test.sh
+```
+
+runs a copy of the script against stand-ins for adb, scrcpy, ffmpeg and launchd in a
+throwaway folder, and checks what the sections above promise, most of all that `off`
+means off whatever else is going on. It needs no phone and takes a minute or two. The
+copy cannot start the real adb, scrcpy or ffmpeg, and cannot touch your launch agent or
+your state folder. `./test.sh slow` adds the cases that sit out the 10- and 30-second
+waits.
+
 ## Dependencies
 
 Tested with exactly these. A flag marks American origin.
@@ -210,6 +223,7 @@ Tested on one Apple-silicon Mac (macOS 26) with one Android 17 phone:
 - macOS Dictation taking speech from the phone through that device.
 - Autostart: started by launchd, turned the mic back on after the phone was unplugged
   and plugged in again, and left it off after a manual `off`.
+- `./test.sh`, with stand-ins instead of a phone: see "Tests".
 
 Not tested:
 
@@ -219,7 +233,8 @@ Not tested:
 - Delay from phone to Mac. It was not measured.
 - `off --debug-off` end to end. Only the permission to change the setting was checked.
 - Autostart across a logout or a restart of the Mac, and with it whether a manual `off`
-  still holds afterwards when the phone stayed plugged in.
+  still holds afterwards when the phone stayed plugged in. `test.sh` only imitates what a
+  restart does to the temp folder and to the processes.
 - Other phones, Android versions and Macs. Of loopback devices, only "Camo Microphone"
   and "Microsoft Teams Audio" were tried.
 
