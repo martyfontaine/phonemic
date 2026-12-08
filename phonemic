@@ -149,10 +149,7 @@ on() {
     # check by name would call a healthy start dead.
     kill -0 "$s" 2>/dev/null || break
     db=$(level)
-    if [ -e "$STOP" ]; then
-      why="stopped: 'phonemic off' was given while this start was under way"
-      break
-    fi
+    [ -e "$STOP" ] && break
     # Sound on the right device does not prove it is the phone's (another app may feed it
     # too), so both of our processes must still be running as well.
     if [ -n "$db" ] && [ "$db" -gt -85 ] && running; then
@@ -162,11 +159,14 @@ on() {
         why="the list of audio devices changed during the start, so everything was stopped again. Run 'phonemic on' again."
         break
       fi
+      [ -e "$STOP" ] && break
       say "on. Phone mic is live on \"$DEVICE\" at $db dB. Pick that device as the microphone."
       return 0
     fi
   done
-  if [ -z "$why" ]; then
+  if [ -e "$STOP" ]; then
+    why="stopped: 'phonemic off' was given while this start was under way"
+  elif [ -z "$why" ]; then
     grep -E "ERROR|WARN" "$STATE/scrcpy.log" 2>/dev/null | tail -3 >&2
     why="no audio arrived on \"$DEVICE\", so everything was stopped again. If scrcpy shows no error above, check that this terminal may use the microphone (System Settings > Privacy & Security > Microphone)."
   fi
@@ -250,11 +250,13 @@ status() {
 
 # 'off' leaves its markers the moment it is typed, before it waits its turn: a start that
 # is under way stops itself when it sees STOP, and autostart keeps away while HOLD is
-# there. A later 'on' takes the stop marker away again.
+# there. 'on' takes both away the moment it is typed. Doing this here, and nowhere under
+# the lock, keeps the markers in the order the commands were given: an 'on' that was
+# waiting its turn must not undo an 'off' that was typed after it.
 if [ -z "$locked" ]; then
   case "${1:-}" in
     off) if ( state_dir ) 2>/dev/null; then touch "$STOP"; [ -e "$AGENT" ] && touch "$HOLD"; fi ;;
-    on)  rm -f "$STOP" ;;
+    on)  rm -f "$STOP" "$HOLD" ;;
   esac
 fi
 
@@ -281,7 +283,7 @@ case "${1:-}" in on|off|watch)
 esac
 
 case "${1:-}" in
-  on)        rm -f "$HOLD"; on ;;
+  on)        on ;;
   off)       # Anything after 'off' other than --debug-off is an error, but it is reported
              # only after the mic has been stopped: a typo must never leave it on.
              opts="${*:2}"; opt="$opts"
