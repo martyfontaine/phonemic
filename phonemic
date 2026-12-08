@@ -130,7 +130,9 @@ on() {
   echo "$s $f $a $DEVICE" >"$PIDS"
 
   for i in 1 2 3 4 5; do
-    ours "$s" scrcpy || break
+    # Alive is enough here: for its first moments this pid is still called nohup, and a
+    # check by name would call a healthy start dead.
+    kill -0 "$s" 2>/dev/null || break
     db=$(level)
     if [ -n "$db" ] && [ "$db" -gt -85 ]; then
       say "on. Phone mic is live on \"$DEVICE\" at $db dB. Pick that device as the microphone."
