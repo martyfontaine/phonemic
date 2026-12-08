@@ -41,10 +41,12 @@ state_dir() {
 
 # True if pid $1 is alive, is the program named $2, and was started on this session's pipe.
 # The name alone is not enough: a record can outlive its processes, and the same number
-# may by then belong to somebody else's scrcpy or ffmpeg.
+# may by then belong to somebody else's scrcpy or ffmpeg. The pipe's path is compared
+# without the home folder in front of it: with no language set, as under launchd, ps
+# rewrites every letter outside ASCII, and a home folder can be spelled in several ways.
 ours() {
   [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null &&
-    [[ "$(ps -ww -p "$1" -o comm=)" == *"$2"* && "$(ps -ww -p "$1" -o args=)" == *"$FIFO"* ]]
+    [[ "$(ps -ww -p "$1" -o comm=)" == *"$2"* && "$(ps -ww -p "$1" -o args=)" == *"${FIFO#"$HOME"}"* ]]
 }
 
 # Mean level in whole dB arriving at DEVICE's input over 2 s. Digital silence reads -91.
